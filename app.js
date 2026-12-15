@@ -3,40 +3,25 @@
 
   const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
   const AIR_URL = 'https://air-quality-api.open-meteo.com/v1/air-quality';
+  // 如申请了 Open-Meteo 免费 API Key（open-meteo.com 注册），填入这里可大幅提升限额、脱离家庭 IP 共享限制
+  const OPENMETEO_APIKEY = '';
   const MODELS = [
     { suffix: 'ecmwf_ifs025', label: 'EC', cls: 'ec' },
     { suffix: 'gfs_global', label: 'GFS', cls: 'gfs' },
+    { suffix: 'icon_global', label: 'ICON', cls: 'icon' },
+    { suffix: 'gem_global', label: 'GEM', cls: 'gem' },
   ];
-  const CITIES = [
-    { name: '北京', lat: 39.9042, lon: 116.4074 },
-    { name: '上海', lat: 31.2304, lon: 121.4737 },
-    { name: '广州', lat: 23.1291, lon: 113.2644 },
-    { name: '深圳', lat: 22.5431, lon: 114.0579 },
-    { name: '成都', lat: 30.5728, lon: 104.0668 },
-    { name: '重庆', lat: 29.5630, lon: 106.5516 },
-    { name: '杭州', lat: 30.2741, lon: 120.1551 },
-    { name: '武汉', lat: 30.5928, lon: 114.3055 },
-    { name: '西安', lat: 34.3416, lon: 108.9398 },
-    { name: '南京', lat: 32.0603, lon: 118.7969 },
-    { name: '天津', lat: 39.3434, lon: 117.3616 },
-    { name: '苏州', lat: 31.2989, lon: 120.5853 },
-    { name: '长沙', lat: 28.2282, lon: 112.9388 },
-    { name: '郑州', lat: 34.7466, lon: 113.6254 },
-    { name: '青岛', lat: 36.0671, lon: 120.3826 },
-    { name: '昆明', lat: 25.0389, lon: 102.7183 },
-    { name: '厦门', lat: 24.4798, lon: 118.0894 },
-    { name: '哈尔滨', lat: 45.8038, lon: 126.5349 },
-    { name: '沈阳', lat: 41.8057, lon: 123.4315 },
-    { name: '大连', lat: 38.9140, lon: 121.6147 },
-    { name: '乌鲁木齐', lat: 43.8256, lon: 87.6168 },
-    { name: '拉萨', lat: 29.6520, lon: 91.1721 },
-    { name: '三亚', lat: 18.2528, lon: 109.5119 },
-    { name: '香港', lat: 22.3193, lon: 114.1694 },
-    { name: '台北', lat: 25.0330, lon: 121.5654 },
-  ];
+  // 全国城市数据来自 cities.js（按省分组），扁平化为查询列表
+  const CITIES = [];
+  const CITY_GROUPS = window.GLOW_CITIES || [];
+  for (const g of CITY_GROUPS) {
+    for (const c of g.c) CITIES.push({ name: c[0], lat: c[1], lon: c[2], province: g.p });
+  }
 
-  const OSM_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-  const ESRI_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+  // 国内地图瓦片（GCJ-02 坐标系，加载快且稳定）
+  const AMAP_STREET = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
+  const AMAP_SAT = 'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}';
+  const TENCENT_STREET = 'https://rt{s}.map.gtimg.com/tile?z={z}&x={x}&y={y}&styleid=3&scene=0&version=347';
 
   const citySel = document.getElementById('citySelect');
   const cardsEl = document.getElementById('cards');
@@ -47,6 +32,7 @@
   const mapModal = document.getElementById('mapModal');
   const mapModalClose = document.getElementById('mapModalClose');
   const pickerMapEl = document.getElementById('pickerMap');
+  const citySearch = document.getElementById('citySearch');
 
   let current = { lat: 39.9042, lon: 116.4074, name: '北京' };
   const maps = {};
@@ -54,6 +40,7 @@
   let pickerMarker = null;
 
   const pad = n => String(n).padStart(2, '0');
+  const sleepMs = ms => new Promise(r => setTimeout(r, ms));
   const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const fmtDate = dstr => {
     const d = new Date(dstr + 'T00:00');
@@ -75,11 +62,31 @@
   }
 
   function scoreColor(score) {
-    if (score >= 78) return '#ff8a3d';
-    if (score >= 60) return '#ffb347';
-    if (score >= 40) return '#7c9bd4';
-    if (score >= 22) return '#8a86b8';
-    return '#5c5878';
+    // 质量色阶：紫色系，越高越深
+    if (score >= 78) return '#7C3AED';
+    if (score >= 60) return '#8B5CF6';
+    if (score >= 40) return '#A78BFA';
+    if (score >= 22) return '#C4B5FD';
+    return '#DDD6FE';
+  }
+
+  function qualityColor(score) {
+    // 质量越高紫色越深，越低越浅直至透明；非线性曲线放大对比
+    const t = Math.max(0, Math.min(1, score / 100));
+    const k = Math.pow(t, 1.6);
+    const alpha = 0.04 + 0.88 * k;
+    const mix = (a, b) => Math.round(a + (b - a) * k);
+    return `rgba(${mix(237, 109)}, ${mix(233, 40)}, ${mix(254, 217)}, ${alpha.toFixed(3)})`;
+  }
+
+  function probColor(score) {
+    // 概率越高橙色越深，越低越浅直至透明；非线性曲线放大对比
+    const t = Math.max(0, Math.min(1, score / 100));
+    const k = Math.pow(t, 1.6);
+    const alpha = 0.04 + 0.88 * k;
+    const mix = (a, b) => Math.round(a + (b - a) * k);
+    // 深橙 #C2410C → 浅橙 #FFE9CC
+    return `rgba(${mix(255, 194)}, ${mix(233, 65)}, ${mix(204, 12)}, ${alpha.toFixed(3)})`;
   }
 
   function destPoint(lat, lon, km, bearingDeg) {
@@ -93,16 +100,39 @@
     return [(lat2 * 180) / Math.PI, (lon2 * 180) / Math.PI];
   }
 
-  async function fetchAll(lat, lon) {
+  async function fetchWithRetry(url, attempts, delayMs, onRetry) {
+    let lastErr = null;
+    for (let i = 1; i <= attempts; i++) {
+      try {
+        const res = await fetch(url);
+        if (res.ok) return res;
+        lastErr = new Error('HTTP ' + res.status);
+      } catch (e) { lastErr = e; }
+      if (i < attempts) {
+        if (onRetry) onRetry(i + 1, attempts);
+        // 429 限流时延长等待，给服务端恢复时间
+        const wait = lastErr && /429/.test(lastErr.message) ? 4000 : delayMs;
+        await sleepMs(wait * i);
+      }
+    }
+    throw lastErr || new Error('fetch failed');
+  }
+
+  async function fetchAll(lat, lon, onRetry) {
     const fcUrl = `${FORECAST_URL}?latitude=${lat}&longitude=${lon}`
       + `&models=${MODELS.map(m => m.suffix).join(',')}`
       + '&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,precipitation,precipitation_probability,weather_code'
-      + '&daily=sunrise,sunset,weather_code&forecast_days=3&timezone=auto';
-    const aqUrl = `${AIR_URL}?latitude=${lat}&longitude=${lon}&hourly=aerosol_optical_depth,pm2_5&forecast_days=3&timezone=auto`;
-    const [fcRes, aqRes] = await Promise.all([fetch(fcUrl), fetch(aqUrl)]);
-    if (!fcRes.ok) throw new Error('天气数据请求失败 ' + fcRes.status);
+      + '&daily=sunrise,sunset,weather_code&forecast_days=3&timezone=auto'
+      + (OPENMETEO_APIKEY ? `&apikey=${OPENMETEO_APIKEY}` : '');
+    const aqUrl = `${AIR_URL}?latitude=${lat}&longitude=${lon}&hourly=aerosol_optical_depth,pm2_5&forecast_days=3&timezone=auto`
+      + (OPENMETEO_APIKEY ? `&apikey=${OPENMETEO_APIKEY}` : '');
+    const fcRes = await fetchWithRetry(fcUrl, 3, 1500, onRetry);
     const fc = await fcRes.json();
-    const aq = aqRes.ok ? await aqRes.json() : null;
+    let aq = null;
+    try {
+      const aqRes = await fetchWithRetry(aqUrl, 2, 1500);
+      aq = await aqRes.json();
+    } catch (e) { aq = null; /* AOD 缺失时继续 */ }
     return { fc, aq };
   }
 
@@ -112,18 +142,27 @@
     return i >= 0 ? aq.hourly.aerosol_optical_depth[i] : null;
   }
 
-  function mergeEvt(ec, gfs, aod) {
-    if (!ec && !gfs) return null;
-    const base = ec || gfs;
-    const scoreEc = ec ? GlowScoring.applyAerosol(ec.score, aod) : null;
-    const scoreGfs = gfs ? GlowScoring.applyAerosol(gfs.score, aod) : null;
-    const vals = [scoreEc, scoreGfs].filter(v => v != null);
+  function mergeEvt(modelEvents, aod) {
+    // modelEvents: [{suffix, ev}]，聚合各模式评分并计算一致性
+    const valid = modelEvents.filter(x => x.ev);
+    if (!valid.length) return null;
+    const base = valid[0].ev;
+    const scores = {};
+    for (const { suffix, ev } of valid) scores[suffix] = GlowScoring.applyAerosol(ev.score, aod);
+    const vals = Object.values(scores);
     const avg = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+    const spread = Math.max(...vals) - Math.min(...vals);
+    const consensus = spread <= 8
+      ? { text: '多模式一致', tone: 'good' }
+      : spread <= 20
+        ? { text: '模式略有分歧', tone: '' }
+        : { text: '模式分歧较大', tone: 'warn' };
     const chips = (base.chips || []).slice();
     const ai = GlowScoring.aerosolInfo(aod);
     if (ai.label) chips.push({ text: `${ai.label} · AOD ${aod.toFixed(2)}`, tone: ai.tone });
+    chips.push(consensus);
     return {
-      avg, scoreEc, scoreGfs, chips, passed: base.passed,
+      avg, scores, chips, passed: base.passed,
       low: base.low, mid: base.mid, high: base.high, hour: base.hour,
     };
   }
@@ -182,8 +221,8 @@
         sunrise: ec.sunrise,
         sunset: ec.sunset,
         code: ec.code,
-        morning: mergeEvt(ec.morning, gfs.morning, aodM),
-        evening: mergeEvt(ec.evening, gfs.evening, aodE),
+        morning: mergeEvt(perModel.map(pm => ({ suffix: pm.m.suffix, ev: pm.events[d].morning })), aodM),
+        evening: mergeEvt(perModel.map(pm => ({ suffix: pm.m.suffix, ev: pm.events[d].evening })), aodE),
         rainbow: computeRainbow(fc, d, lat, lon),
       });
     }
@@ -201,18 +240,19 @@
     </div>`;
   }
 
-  function eventRow(day, ev, name, timeLabel, emoji, mid) {
+  function eventRow(day, ev, name, timeLabel, emoji, di, kind) {
     if (!ev) {
       return `<div class="event passed"><div class="event-top"><span class="event-name">${emoji} ${name}</span><span class="event-time">数据不足</span></div></div>`;
     }
     const r = GlowScoring.rating(ev.avg);
     const chips = ev.chips.map(c => `<span class="chip ${c.tone}">${c.text}</span>`).join('');
     const modelsHtml = MODELS.map(m => {
-      const v = m.suffix === 'ecmwf_ifs025' ? ev.scoreEc : ev.scoreGfs;
+      const v = ev.scores ? ev.scores[m.suffix] : null;
       return `<span class="${m.cls}">${m.label} <b>${v == null ? '—' : v}</b></span>`;
     }).join('');
+    const mid = `${di}-${kind === 'morning' ? 'm' : 'e'}`;
     const instant = `${day.day}T${pad(ev.hour)}:00`;
-    const cfg = JSON.stringify({ lat: current.lat, lon: current.lon, score: ev.avg, instant });
+    const cfg = JSON.stringify({ lat: current.lat, lon: current.lon, score: ev.avg, instant, gridDay: di, gridEvent: kind, mapId: mid });
     return `
       <div class="event${ev.passed ? ' passed' : ''}">
         <div class="event-top">
@@ -228,11 +268,235 @@
         ${cloudProfile(ev)}
         <div class="chips">${chips}</div>
         <details class="map-wrap">
-          <summary>🗺️ 霞光范围地图</summary>
+          <summary>🗺️ 霞光范围地图 · 概率/质量分布</summary>
           <div class="map" id="map-${mid}" data-cfg='${cfg}'></div>
-          <div class="map-legend">⭕ 约50km可观赏范围 · 虚线 = 太阳方向（朝霞看东，晚霞看西）</div>
+          <div class="map-legend">⭕ 定位点约50km观赏范围 · 虚线 = 太阳方向</div>
+          <div class="glow-legend"><span>概率</span><i class="lg-bar"></i><span>质量</span><i class="lg-bar lg-bar-purple"></i><span id="grid-status-${mid}">概率图计算中…</span></div>
         </details>
       </div>`;
+  }
+
+  // ---------- 网格概率图：一次批量请求获取大范围网格（省级尺度） ----------
+  let gridData = null;
+  let gridToken = 0;
+  const gridCache = {}; // 网格缓存：同一位置 30 分钟内不重复请求，节省 API 配额
+  const GRID_N = 15;
+  const GRID_STEP = 0.5;
+
+  async function loadGrid(lat, lon) {
+    const token = ++gridToken;
+    const half = (GRID_N - 1) / 2;
+    const lats = [];
+    const lons = [];
+    const pts = [];
+    for (let i = 0; i < GRID_N; i++) {
+      for (let j = 0; j < GRID_N; j++) {
+        const la = +(lat + (i - half) * GRID_STEP).toFixed(3);
+        const lo = +(lon + (j - half) * GRID_STEP).toFixed(3);
+        lats.push(la);
+        lons.push(lo);
+        pts.push({ lat: la, lon: lo });
+      }
+    }
+    const url = `${FORECAST_URL}?latitude=${lats.join(',')}&longitude=${lons.join(',')}`
+      + '&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,precipitation_probability,weather_code'
+      + '&daily=sunrise,sunset,weather_code&forecast_days=3&timezone=auto'
+      + (OPENMETEO_APIKEY ? `&apikey=${OPENMETEO_APIKEY}` : '');
+    const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const cached = gridCache[cacheKey];
+    if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
+      gridData = cached.data;
+      for (const id of Object.keys(maps)) {
+        const entry = maps[id];
+        if (entry && !entry.overlays) addOverlays(entry);
+      }
+      return;
+    }
+    let results = null;
+    for (let attempt = 0; attempt < 2 && !results; attempt++) {
+      if (attempt) await sleepMs(2500);
+      if (token !== gridToken) return;
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('grid ' + res.status);
+        results = await res.json();
+      } catch (e) { results = null; }
+    }
+    if (token !== gridToken) return; // 位置已切换，丢弃过期结果
+    if (!Array.isArray(results) || !results.length) {
+      for (const id of Object.keys(maps)) {
+        const st = document.getElementById('grid-status-' + maps[id].cfg.mapId);
+        if (st) st.textContent = '概率图暂不可用，请点 🔄 重试';
+      }
+      return;
+    }
+    gridData = [];
+    results.forEach((fc, k) => {
+      if (!fc || !fc.hourly || !fc.daily) return;
+      gridData.push({
+        lat: pts[k].lat,
+        lon: pts[k].lon,
+        events: GlowScoring.computeDayEvents({ hourly: fc.hourly, daily: fc.daily }),
+      });
+    });
+    gridCache[cacheKey] = { data: gridData, ts: Date.now() };
+    for (const id of Object.keys(maps)) {
+      const entry = maps[id];
+      if (entry && !entry.overlays) addOverlays(entry);
+    }
+  }
+
+  // 连续渐变颜色面图层（按图层坐标绘制：拖动/缩放与底图严格同步，零延迟）
+  class GlowFieldLayer extends L.Layer {
+    constructor(points, colorFn) {
+      super();
+      this._points = points; // [{lat, lon, v}]
+      this._colorFn = colorFn; // v(0-100) -> rgba
+      this._frame = null;
+    }
+    onAdd(map) {
+      this._map = map;
+      this._canvas = L.DomUtil.create('canvas', 'glow-field-canvas');
+      this._canvas.style.position = 'absolute';
+      this._canvas.style.pointerEvents = 'none';
+      this._canvas.style.zIndex = '500';
+      map.getPanes().overlayPane.appendChild(this._canvas);
+      map.on('moveend zoomend resize', this._schedule, this);
+      this._schedule();
+    }
+    onRemove(map) {
+      if (this._frame) cancelAnimationFrame(this._frame);
+      this._frame = null;
+      L.DomUtil.remove(this._canvas);
+      this._canvas = null;
+      map.off('moveend zoomend resize', this._schedule, this);
+    }
+    _schedule() {
+      if (this._frame) return;
+      this._frame = requestAnimationFrame(() => {
+        this._frame = null;
+        this._redraw();
+      });
+    }
+    _redraw() {
+      if (!this._canvas || !this._map) return;
+      const ctx = this._canvas.getContext('2d');
+      if (!ctx) return;
+      const map = this._map;
+      const N = Math.round(Math.sqrt(this._points.length));
+      const pts = [];
+      for (const p of this._points) {
+        if (p.v == null) continue;
+        // 图层坐标：与地图容器同步平移/缩放
+        const px = map.latLngToLayerPoint([p.lat, p.lon]);
+        pts.push({ x: px.x, y: px.y, v: p.v });
+      }
+      if (pts.length !== N * N || N < 2) return;
+      pts.sort((a, b) => a.y - b.y || a.x - b.x);
+      const rows = [];
+      for (let i = 0; i < N; i++) rows.push(pts.slice(i * N, (i + 1) * N).sort((a, b) => a.x - b.x));
+      const minX = rows[0][0].x;
+      const maxX = rows[0][N - 1].x;
+      const minY = rows[0][0].y;
+      const maxY = rows[N - 1][0].y;
+      const spanX = Math.max(1, maxX - minX);
+      const spanY = Math.max(1, maxY - minY);
+      // 低分辨率渲染 + 浏览器平滑放大，获得连续渐变（分辨率上限保证拖动后重绘速度）
+      const MAXPIX = 480;
+      const step = Math.max(1, Math.ceil(Math.max(spanX, spanY) / MAXPIX));
+      const offW = Math.max(2, Math.round(spanX / step));
+      const offH = Math.max(2, Math.round(spanY / step));
+      const off = document.createElement('canvas');
+      off.width = offW;
+      off.height = offH;
+      const octx = off.getContext('2d');
+      if (!octx) return;
+      const img = octx.createImageData(offW, offH);
+      const data = img.data;
+      const parse = c => {
+        const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        if (!m) return [0, 0, 0, 0];
+        return [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]];
+      };
+      const col = [];
+      for (let i = 0; i < N; i++) {
+        for (let j = 0; j < N; j++) col.push(parse(this._colorFn(rows[i][j].v)));
+      }
+      for (let i = 0; i < N - 1; i++) {
+        for (let j = 0; j < N - 1; j++) {
+          const c00 = col[i * N + j];
+          const c10 = col[i * N + j + 1];
+          const c01 = col[(i + 1) * N + j];
+          const c11 = col[(i + 1) * N + j + 1];
+          const x0 = Math.round((rows[i][j].x - minX) / step);
+          const x1 = Math.round((rows[i][j + 1].x - minX) / step);
+          const y0 = Math.round((rows[i][j].y - minY) / step);
+          const y1 = Math.round((rows[i + 1][j].y - minY) / step);
+          for (let yy = y0; yy <= y1; yy++) {
+            const ty = y1 > y0 ? (yy - y0) / (y1 - y0) : 0;
+            for (let xx = x0; xx <= x1; xx++) {
+              const tx = x1 > x0 ? (xx - x0) / (x1 - x0) : 0;
+              const w00 = (1 - tx) * (1 - ty);
+              const w10 = tx * (1 - ty);
+              const w01 = (1 - tx) * ty;
+              const w11 = tx * ty;
+              const idx = (yy * offW + xx) * 4;
+              data[idx] = c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11;
+              data[idx + 1] = c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11;
+              data[idx + 2] = c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11;
+              data[idx + 3] = (c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11) * 255;
+            }
+          }
+        }
+      }
+      octx.putImageData(img, 0, 0);
+      // 主画布只覆盖网格区域，放在 overlayPane 的图层坐标位置，随地图容器同步移动
+      this._canvas.width = spanX;
+      this._canvas.height = spanY;
+      this._canvas.style.width = spanX + 'px';
+      this._canvas.style.height = spanY + 'px';
+      L.DomUtil.setPosition(this._canvas, L.point(minX, minY));
+      ctx.clearRect(0, 0, spanX, spanY);
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(off, 0, 0, offW, offH, 0, 0, spanX, spanY);
+    }
+  }
+
+  function addOverlays(entry) {
+    if (!gridData || !gridData.length) return;
+    const { map, cfg } = entry;
+    const dayEvents = gridData.map(g => (g.events[cfg.gridDay] || {})[cfg.gridEvent]);
+    const pts = [];
+    const fieldPts = [];
+    dayEvents.forEach((ev, k) => {
+      if (!ev) return;
+      const gcj = GlowScoring.wgs84ToGcj02(gridData[k].lat, gridData[k].lon);
+      pts.push([gcj[0], gcj[1]]);
+      fieldPts.push({ lat: gcj[0], lon: gcj[1], v: ev.score });
+    });
+    if (!pts.length) return;
+    const probField = new GlowFieldLayer(fieldPts, probColor);
+    const qualField = new GlowFieldLayer(fieldPts, qualityColor);
+    entry.overlays = { prob: probField, qual: qualField };
+    if (!entry.overlayControl) {
+      entry.overlayControl = L.control.layers(map._glowBases, { 概率分布图: probField, 质量分布图: qualField }, { position: 'topright' }).addTo(map);
+      probField.addTo(map);
+    } else {
+      entry.overlayControl.addOverlay(probField, '概率分布图');
+      entry.overlayControl.addOverlay(qualField, '质量分布图');
+      probField.addTo(map);
+    }
+    const st = document.getElementById('grid-status-' + cfg.mapId);
+    const FULL = GRID_N * GRID_N;
+    if (st) st.textContent = gridData.length >= FULL
+      ? '概率图就绪（约 ±380km 范围）'
+      : `概率图就绪（${gridData.length}/${FULL} 点，部分区域数据缺失）`;
+    // 自动缩放到覆盖全部网格区域
+    try {
+      const bounds = L.latLngBounds(pts.map(p => [p[0], p[1]]));
+      map.fitBounds(bounds.pad(0.12), { padding: [18, 18], maxZoom: 11 });
+    } catch (e) { /* 忽略缩放异常 */ }
   }
 
   function render(fc, aq) {
@@ -248,26 +512,28 @@
         : '';
       head.innerHTML = `<span>${fmtDate(day.day)} ${weatherEmoji(day.code)} ${rainbowHtml}</span><span class="city-tag">${current.name}</span>`;
       card.appendChild(head);
-      card.insertAdjacentHTML('beforeend', eventRow(day, day.morning, '朝霞', `日出 ${day.sunrise}`, '🌅', `${di}-m`));
-      card.insertAdjacentHTML('beforeend', eventRow(day, day.evening, '晚霞', `日落 ${day.sunset}`, '🌇', `${di}-e`));
+      card.insertAdjacentHTML('beforeend', eventRow(day, day.morning, '朝霞', `日出 ${day.sunrise}`, '🌅', di, 'morning'));
+      card.insertAdjacentHTML('beforeend', eventRow(day, day.evening, '晚霞', `日落 ${day.sunset}`, '🌇', di, 'evening'));
       cardsEl.appendChild(card);
     });
   }
 
   function initEventMap(el, cfg) {
-    const center = [cfg.lat, cfg.lon];
-    const map = L.map(el, { zoomControl: true }).setView(center, 9);
-    const osm = L.tileLayer(OSM_URL, { attribution: '© OpenStreetMap', maxZoom: 18 });
-    const esri = L.tileLayer(ESRI_URL, { attribution: '© Esri', maxZoom: 18 });
-    osm.addTo(map);
-    L.control.layers({ 街道: osm, 卫星: esri }, null, { position: 'topright' }).addTo(map);
-    L.marker(center).addTo(map);
+    // WGS-84（天气数据）→ GCJ-02（国内瓦片）
+    const gcj = GlowScoring.wgs84ToGcj02(cfg.lat, cfg.lon);
+    const map = L.map(el, { zoomControl: true }).setView(gcj, 9);
+    const amap = L.tileLayer(AMAP_STREET, { subdomains: ['1', '2', '3', '4'], attribution: '© 高德地图', maxZoom: 18 });
+    const amapSat = L.tileLayer(AMAP_SAT, { subdomains: ['1', '2', '3', '4'], attribution: '© 高德地图', maxZoom: 18 });
+    const tencent = L.tileLayer(TENCENT_STREET, { subdomains: ['0', '1', '2', '3'], attribution: '© 腾讯地图', maxZoom: 18 });
+    amap.addTo(map);
+    map._glowBases = { 高德街道: amap, 高德卫星: amapSat, 腾讯街道: tencent };
+    L.marker(gcj).addTo(map);
     const color = scoreColor(cfg.score);
-    L.circle(center, { radius: 50000, color, weight: 2, fillColor: color, fillOpacity: 0.15 }).addTo(map);
+    L.circle(gcj, { radius: 50000, color, weight: 2, fillColor: color, fillOpacity: 0.15 }).addTo(map);
     const pos = SunCalc.getPosition(new Date(cfg.instant), cfg.lat, cfg.lon);
     const bearing = (((pos.azimuth * 180) / Math.PI + 180) % 360 + 360) % 360;
-    const dest = destPoint(cfg.lat, cfg.lon, 45, bearing);
-    L.polyline([center, dest], { color: '#ffd24d', weight: 2, dashArray: '6 6' }).addTo(map);
+    const dest = destPoint(gcj[0], gcj[1], 45, bearing);
+    L.polyline([gcj, dest], { color: '#ffd24d', weight: 2, dashArray: '6 6' }).addTo(map);
     return map;
   }
 
@@ -279,36 +545,43 @@
     const mapEl = details.querySelector('.map');
     if (!mapEl) return;
     if (mapEl.dataset.init === '1') {
-      const m = maps[mapEl.id];
-      if (m) setTimeout(() => m.invalidateSize(), 60);
+      const entry = maps[mapEl.id];
+      if (entry) setTimeout(() => entry.map.invalidateSize(), 60);
       return;
     }
     const cfg = JSON.parse(mapEl.dataset.cfg);
     const m = initEventMap(mapEl, cfg);
-    maps[mapEl.id] = m;
+    const entry = { map: m, cfg, overlays: null, overlayControl: null };
+    maps[mapEl.id] = entry;
     mapEl.dataset.init = '1';
+    addOverlays(entry); // 网格数据已就绪则直接叠加
     setTimeout(() => m.invalidateSize(), 80);
   }, true);
 
   function ensurePicker() {
     if (pickerMap) return pickerMap;
-    const map = L.map(pickerMapEl, { zoomControl: true }).setView([current.lat, current.lon], 10);
-    L.tileLayer(OSM_URL, { attribution: '© OpenStreetMap', maxZoom: 18 }).addTo(map);
-    pickerMarker = L.marker([current.lat, current.lon]).addTo(map);
+    const gcj = GlowScoring.wgs84ToGcj02(current.lat, current.lon);
+    const map = L.map(pickerMapEl, { zoomControl: true }).setView(gcj, 10);
+    L.tileLayer(AMAP_STREET, { subdomains: ['1', '2', '3', '4'], attribution: '© 高德地图', maxZoom: 18 }).addTo(map);
+    pickerMarker = L.marker(gcj).addTo(map);
     map.on('click', e => {
+      // 地图上是 GCJ-02，转回 WGS-84 再请求天气数据
+      const wgs = GlowScoring.gcj02ToWgs84(e.latlng.lat, e.latlng.lng);
       pickerMarker.setLatLng(e.latlng);
-      setLocation(+e.latlng.lat.toFixed(4), +e.latlng.lng.toFixed(4), '已选位置');
+      setLocation(+wgs[0].toFixed(4), +wgs[1].toFixed(4), '已选位置');
       closePicker();
     });
     pickerMap = map;
+    pickerMapEl._glowMap = map; // 供自动化测试访问
     return map;
   }
 
   function openPicker() {
     mapModal.classList.remove('hidden');
     const m = ensurePicker();
-    m.setView([current.lat, current.lon], Math.max(m.getZoom(), 8));
-    if (pickerMarker) pickerMarker.setLatLng([current.lat, current.lon]);
+    const gcj = GlowScoring.wgs84ToGcj02(current.lat, current.lon);
+    m.setView(gcj, Math.max(m.getZoom(), 8));
+    if (pickerMarker) pickerMarker.setLatLng(gcj);
     setTimeout(() => m.invalidateSize(), 60);
   }
 
@@ -323,25 +596,36 @@
     loadForecast();
   }
 
+  function parseIpJson(j) {
+    let lat = null;
+    let lon = null;
+    if (j.latitude != null && j.longitude != null) { lat = +j.latitude; lon = +j.longitude; }
+    else if (j.lat != null && j.lon != null) { lat = +j.lat; lon = +j.lon; }
+    else if (typeof j.loc === 'string' && j.loc.includes(',')) {
+      const parts = j.loc.split(',');
+      lat = +parts[0];
+      lon = +parts[1];
+    }
+    if (!isFinite(lat) || !isFinite(lon)) return null;
+    return { lat, lon, name: j.city || j.region || j.province || '当前位置' };
+  }
+
   async function locateByIp() {
     const sources = [
-      async () => {
-        const r = await fetch('https://ipwho.is/');
-        if (!r.ok) throw new Error('ipwho fail');
-        const j = await r.json();
-        if (!j.success || !j.latitude) throw new Error('no data');
-        return { lat: +j.latitude, lon: +j.longitude, name: j.city || j.region || '当前位置' };
-      },
-      async () => {
-        const r = await fetch('https://ipapi.co/json/');
-        if (!r.ok) throw new Error('ipapi fail');
-        const j = await r.json();
-        if (!j.latitude) throw new Error('no data');
-        return { lat: +j.latitude, lon: +j.longitude, name: j.city || j.region || '当前位置' };
-      },
+      'https://ipwho.is/',
+      'https://api.ip.sb/geoip',
+      'https://ipinfo.io/json',
+      'https://ipapi.co/json/',
     ];
-    for (const s of sources) {
-      try { return await s(); } catch (e) { /* 尝试下一个 */ }
+    for (const u of sources) {
+      try {
+        const r = await fetch(u, { headers: { 'User-Agent': 'GlowCast/2.1' } });
+        if (!r.ok) continue;
+        const j = await r.json();
+        if (j && j.success === false) continue;
+        const loc = parseIpJson(j);
+        if (loc) return loc;
+      } catch (e) { /* 尝试下一个 */ }
     }
     return null;
   }
@@ -364,11 +648,27 @@
   }
 
   function buildCityOptions() {
-    for (const c of CITIES) {
-      const o = document.createElement('option');
-      o.value = c.name;
-      o.textContent = c.name;
-      citySel.appendChild(o);
+    for (const g of CITY_GROUPS) {
+      const og = document.createElement('optgroup');
+      og.label = g.p;
+      for (const c of g.c) {
+        const o = document.createElement('option');
+        o.value = c[0];
+        o.textContent = c[0];
+        og.appendChild(o);
+      }
+      citySel.appendChild(og);
+    }
+  }
+
+  function filterCities(q) {
+    q = (q || '').trim();
+    for (const o of citySel.options) {
+      o.hidden = !(!q || o.textContent.includes(q));
+    }
+    for (const g of citySel.querySelectorAll('optgroup')) {
+      const any = Array.from(g.querySelectorAll('option')).some(o => !o.hidden);
+      g.hidden = !any;
     }
   }
 
@@ -388,16 +688,34 @@
     } catch (e) { /* 忽略 */ }
   }
 
+  function resetMapsAndGrid() {
+    // 定位变化时清空旧地图实例与旧网格数据，确保概率/质量图跟随新位置
+    gridData = null;
+    for (const id of Object.keys(maps)) {
+      const entry = maps[id];
+      try { entry.map.remove(); } catch (e) { /* 忽略 */ }
+      delete maps[id];
+    }
+  }
+
   async function loadForecast() {
-    statusEl.textContent = `正在加载 ${current.name} 的预报…（EC + GFS 双模型 + 气溶胶）`;
+    statusEl.textContent = `正在加载 ${current.name} 的预报…（EC/GFS/ICON/GEM 四模式交叉验证）`;
+    resetMapsAndGrid();
     try {
-      const { fc, aq } = await fetchAll(current.lat, current.lon);
+      const { fc, aq } = await fetchAll(current.lat, current.lon, (n, max) => {
+        statusEl.textContent = `网络异常，自动重试中（第 ${n}/${max} 次）…`;
+      });
       render(fc, aq);
+      loadGrid(current.lat, current.lon); // 异步计算周边概率图
       const now = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-      statusEl.textContent = `已更新 ${now} · ${current.name} · EC/GFS 双模型`;
+      statusEl.textContent = `已更新 ${now} · ${current.name} · 四模式交叉验证`;
     } catch (e) {
       cardsEl.innerHTML = '';
-      statusEl.textContent = '加载失败：请检查网络后点 🔄 重试';
+      if (/429/.test(String(e && e.message))) {
+        statusEl.textContent = '数据源限流中（每小时整点自动恢复），请稍后再试或切换到移动数据';
+      } else {
+        statusEl.textContent = '加载失败：请检查网络后点 🔄 重试';
+      }
     }
   }
 
@@ -436,6 +754,21 @@
     pickBtn.addEventListener('click', openPicker);
     mapModalClose.addEventListener('click', closePicker);
     refreshBtn.addEventListener('click', loadForecast);
+    if (citySearch) {
+      citySearch.addEventListener('input', () => filterCities(citySearch.value));
+      citySearch.addEventListener('change', () => {
+        const vis = Array.from(citySel.options).filter(o => !o.hidden);
+        if (vis.length === 1) {
+          citySel.value = vis[0].value;
+          const c = CITIES.find(x => x.name === vis[0].value);
+          if (c) {
+            current = { lat: c.lat, lon: c.lon, name: c.name };
+            saveLocation();
+            loadForecast();
+          }
+        }
+      });
+    }
     loadForecast();
     loadPublicUrl();
   }
