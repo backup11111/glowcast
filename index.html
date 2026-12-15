@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14102b">
+  <title>霞光预测 · 朝霞晚霞</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="hero">
+    <h1>🌅 霞光预测</h1>
+    <p class="sub">朝霞 · 晚霞 · 未来三天 · EC/GFS 双模型</p>
+    <div class="location-bar">
+      <select id="citySelect" aria-label="选择城市"></select>
+    </div>
+    <div class="action-bar">
+      <button id="locateBtn" class="icon-btn wide" title="自动定位（GPS/IP）">📍 定位</button>
+      <button id="pickBtn" class="icon-btn wide" title="地图选点">🗺️ 选点</button>
+      <button id="refreshBtn" class="icon-btn wide" title="刷新数据">🔄 刷新</button>
+    </div>
+    <p id="status" class="status">加载中…</p>
+  </header>
+  <main id="cards"></main>
+  <div id="pubUrlWrap" class="pub-url hidden">🌐 公网入口（出门在外用）：<a id="pubUrlLink" target="_blank" rel="noopener"></a></div>
+  <section class="about">
+    <h2>怎么看这个预测？</h2>
+    <ul>
+      <li>分数 0~100，来自<b>云量（低/中/高层）、湿度、降水概率</b>的摄影经验模型。</li>
+      <li><b>EC / GFS</b> 是欧洲中心和美国两个全球数值模式的独立评分，两个都高才稳。</li>
+      <li>每张卡片点开 🗺️ 可看<b>霞光范围地图</b>：圆圈为约 50km 可观赏范围，虚线为太阳方向。</li>
+      <li>🌈 <b>彩虹概率</b>由阵雨+云隙+太阳高度角三要素估算；AOD 为气溶胶光学厚度，适中利于散射增色。</li>
+      <li>预测仅供参考，出发前抬头看看实时天空最靠谱。</li>
+    </ul>
+    <p class="disclaimer">数据来源 Open-Meteo（ECMWF IFS + GFS + CAMS 气溶胶）· 预测仅供参考</p>
+  </section>
+  <footer>霞光预测 v2.0 · 为追光者而做</footer>
+  <div id="mapModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head"><span>点击地图选择位置</span><button id="mapModalClose" class="icon-btn">✕</button></div>
+      <div id="pickerMap"></div>
+    </div>
+  </div>
+  <script src="vendor/suncalc.js"></script>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="scoring.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
