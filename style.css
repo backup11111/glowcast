@@ -77,8 +77,16 @@ h1 .grad {
 .sub { margin: 2px 0 10px; color: var(--muted); font-size: 12px; font-weight: 400; }
 
 /* iOS 表单字段 */
+.field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  margin: 2px 2px 4px;
+  letter-spacing: 0.03em;
+}
 select {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   appearance: none;
   -webkit-appearance: none;
@@ -163,8 +171,8 @@ select {
 }
 
 /* 事件行 */
-.event { padding: 11px 0 2px; border-top: 0.5px solid var(--line); }
-.event:first-of-type { border-top: none; }
+.event { padding: 12px 0 2px; }
+.event-detail .event { border-top: 0.5px solid var(--line); margin-top: 6px; }
 .event-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .event-name { font-size: 16px; font-weight: 600; }
 .event-time { color: var(--muted); font-size: 12px; }
@@ -225,26 +233,32 @@ select {
 .event.passed { opacity: 0.4; }
 
 /* 地图折叠区（iOS 手风琴样式） */
-.map-wrap { margin-top: 8px; }
-.map-wrap summary {
-  cursor: pointer;
+.seg {
+  display: flex;
+  gap: 0;
+  background: var(--fill);
+  border-radius: 10px;
+  padding: 2px;
+  margin: 8px 0 0;
+}
+.seg-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--muted);
   font-size: 13px;
   font-weight: 500;
-  color: var(--accent);
-  padding: 7px 0;
-  user-select: none;
-  -webkit-user-select: none;
-  list-style: none;
+  padding: 7px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
-.map-wrap summary::-webkit-details-marker { display: none; }
-.map-wrap summary::before {
-  content: '›';
-  display: inline-block;
-  margin-right: 4px;
-  transition: transform 0.2s ease;
+.seg-btn.active {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
-.map-wrap[open] summary::before { transform: rotate(90deg); }
-.map { height: 220px; border-radius: 14px; border: 0.5px solid var(--line); overflow: hidden; }
+.map { height: 270px; border-radius: 14px; border: 0.5px solid var(--line); overflow: hidden; margin: 8px 0 4px; }
 .map-legend { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .glow-legend {
   display: flex;
