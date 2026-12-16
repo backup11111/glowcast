@@ -315,6 +315,9 @@
           map.fitBounds(bounds.pad(0.12), { padding: [18, 18], maxZoom: 11 });
         } catch (e) { /* 忽略缩放异常 */ }
       }
+    } else if (gridData && gridData.length) {
+      // 全国网格已就绪（先于地图初始化完成），补挂渐变字段
+      addOverlays(entry);
     }
   }
 
@@ -337,39 +340,45 @@
     if (det && card._details) det.innerHTML = card._details[ev];
   });
 
-  // ---------- 网格概率图：一次批量请求获取大范围网格（省级尺度） ----------
+  // ---------- 全国网格概率图：固定全国范围，单次批量请求，按天缓存 ----------
   let gridData = null;
   let gridToken = 0;
-  const gridCache = {}; // 网格缓存：同一位置 30 分钟内不重复请求，节省 API 配额
-  const GRID_N = 15;
-  const GRID_STEP = 0.5;
+  const gridCache = {}; // 全国网格缓存：每天一次，切换城市/选点秒出
+  const GRID_LAT_MIN = 18;
+  const GRID_LAT_MAX = 53;
+  const GRID_LON_MIN = 73;
+  const GRID_LON_MAX = 135;
+  const GRID_STEP = 2;
+  let gridPointCount = 0;
+  let gridCols = 0;
 
-  async function loadGrid(lat, lon) {
+  async function loadGrid() {
     const token = ++gridToken;
-    const half = (GRID_N - 1) / 2;
     const lats = [];
     const lons = [];
     const pts = [];
-    for (let i = 0; i < GRID_N; i++) {
-      for (let j = 0; j < GRID_N; j++) {
-        const la = +(lat + (i - half) * GRID_STEP).toFixed(3);
-        const lo = +(lon + (j - half) * GRID_STEP).toFixed(3);
+    for (let la = GRID_LAT_MIN; la <= GRID_LAT_MAX; la += GRID_STEP) {
+      for (let lo = GRID_LON_MIN; lo <= GRID_LON_MAX; lo += GRID_STEP) {
         lats.push(la);
         lons.push(lo);
         pts.push({ lat: la, lon: lo });
       }
     }
-    const url = `${FORECAST_URL}?latitude=${lats.join(',')}&longitude=${lons.join(',')}`
-      + '&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,precipitation_probability,weather_code'
-      + '&daily=sunrise,sunset,weather_code&forecast_days=3&timezone=auto'
-      + (OPENMETEO_APIKEY ? `&apikey=${OPENMETEO_APIKEY}` : '');
-    const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const lonCount = (GRID_LON_MAX - GRID_LON_MIN) / GRID_STEP + 1;
+    gridCols = lonCount;
+    gridPointCount = pts.length;
+    // 按天缓存：跨天自动失效，避免零点后用到旧数据
+    const cacheKey = 'national-' + new Date().toDateString();
     const cached = gridCache[cacheKey];
-    if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
+    if (cached) {
       gridData = cached.data;
       for (const id of Object.keys(maps)) addOverlays(maps[id]);
       return;
     }
+    const url = `${FORECAST_URL}?latitude=${lats.join(',')}&longitude=${lons.join(',')}`
+      + '&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,precipitation_probability,weather_code'
+      + '&daily=sunrise,sunset,weather_code&forecast_days=3&timezone=auto'
+      + (OPENMETEO_APIKEY ? `&apikey=${OPENMETEO_APIKEY}` : '');
     let results = null;
     for (let attempt = 0; attempt < 2 && !results; attempt++) {
       if (attempt) await sleepMs(2500);
@@ -380,7 +389,7 @@
         results = await res.json();
       } catch (e) { results = null; }
     }
-    if (token !== gridToken) return; // 位置已切换，丢弃过期结果
+    if (token !== gridToken) return; // 已触发新加载，丢弃过期结果
     if (!Array.isArray(results) || !results.length) {
       for (const id of Object.keys(maps)) {
         const st = document.getElementById('grid-status-' + maps[id].cfg.mapId);
@@ -397,7 +406,7 @@
         events: GlowScoring.computeDayEvents({ hourly: fc.hourly, daily: fc.daily }),
       });
     });
-    gridCache[cacheKey] = { data: gridData, ts: Date.now() };
+    gridCache[cacheKey] = { data: gridData };
     for (const id of Object.keys(maps)) {
       if (maps[id]) addOverlays(maps[id]);
     }
@@ -405,10 +414,11 @@
 
   // 连续渐变颜色面图层（按图层坐标绘制：拖动/缩放与底图严格同步，零延迟）
   class GlowFieldLayer extends L.Layer {
-    constructor(points, colorFn) {
+    constructor(points, colorFn, cols) {
       super();
-      this._points = points; // [{lat, lon, v}]
+      this._points = points; // [{lat, lon, v}] 按行排列（纬度递增）
       this._colorFn = colorFn; // v(0-100) -> rgba
+      this._cols = cols || Math.round(Math.sqrt(points.length));
       this._frame = null;
     }
     onAdd(map) {
@@ -440,7 +450,8 @@
       const ctx = this._canvas.getContext('2d');
       if (!ctx) return;
       const map = this._map;
-      const N = Math.round(Math.sqrt(this._points.length));
+      const N = this._cols;
+      const R = Math.round(this._points.length / N);
       const pts = [];
       for (const p of this._points) {
         if (p.v == null) continue;
@@ -448,14 +459,14 @@
         const px = map.latLngToLayerPoint([p.lat, p.lon]);
         pts.push({ x: px.x, y: px.y, v: p.v });
       }
-      if (pts.length !== N * N || N < 2) return;
+      if (pts.length !== N * R || N < 2 || R < 2) return;
       pts.sort((a, b) => a.y - b.y || a.x - b.x);
       const rows = [];
-      for (let i = 0; i < N; i++) rows.push(pts.slice(i * N, (i + 1) * N).sort((a, b) => a.x - b.x));
+      for (let i = 0; i < R; i++) rows.push(pts.slice(i * N, (i + 1) * N).sort((a, b) => a.x - b.x));
       const minX = rows[0][0].x;
       const maxX = rows[0][N - 1].x;
       const minY = rows[0][0].y;
-      const maxY = rows[N - 1][0].y;
+      const maxY = rows[R - 1][0].y;
       const spanX = Math.max(1, maxX - minX);
       const spanY = Math.max(1, maxY - minY);
       // 低分辨率渲染 + 浏览器平滑放大，获得连续渐变（分辨率上限保证拖动后重绘速度）
@@ -476,10 +487,10 @@
         return [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]];
       };
       const col = [];
-      for (let i = 0; i < N; i++) {
+      for (let i = 0; i < R; i++) {
         for (let j = 0; j < N; j++) col.push(parse(this._colorFn(rows[i][j].v)));
       }
-      for (let i = 0; i < N - 1; i++) {
+      for (let i = 0; i < R - 1; i++) {
         for (let j = 0; j < N - 1; j++) {
           const c00 = col[i * N + j];
           const c10 = col[i * N + j + 1];
@@ -534,17 +545,16 @@
       });
       if (fieldPts.length) {
         entry[ev] = {
-          prob: new GlowFieldLayer(fieldPts, probColor),
-          qual: new GlowFieldLayer(fieldPts, qualityColor),
+          prob: new GlowFieldLayer(fieldPts, probColor, gridCols),
+          qual: new GlowFieldLayer(fieldPts, qualityColor, gridCols),
         };
       }
     }
     applyEvent(entry);
     const st = document.getElementById('grid-status-' + entry.cfg.mapId);
-    const FULL = GRID_N * GRID_N;
-    if (st) st.textContent = gridData.length >= FULL
-      ? '概率图就绪（约 ±380km 范围）'
-      : `概率图就绪（${gridData.length}/${FULL} 点，部分区域数据缺失）`;
+    if (st) st.textContent = gridData.length >= gridPointCount
+      ? `全国概率图就绪（${gridData.length} 格点 · 覆盖全国）`
+      : `概率图就绪（${gridData.length}/${gridPointCount} 点，部分区域数据缺失）`;
   }
 
   function render(fc, aq) {
@@ -555,22 +565,22 @@
       card.className = 'card';
       card.dataset.di = di;
       const rainbowHtml = day.rainbow
-        ? `<span class="rainbow-chip">🌈 彩虹概率 ${day.rainbow.prob}%（${day.rainbow.time} 朝${day.rainbow.dir}看）</span>`
+        ? `<span class="rainbow-chip">彩虹概率 ${day.rainbow.prob}%（${day.rainbow.time} 朝${day.rainbow.dir}看）</span>`
         : '';
       const cfg = JSON.stringify({ lat: current.lat, lon: current.lon, gridDay: di, mapId: `${di}` });
       card.innerHTML = `
         <div class="card-head"><span>${fmtDate(day.day)} ${weatherEmoji(day.code)} ${rainbowHtml}</span><span class="city-tag">${current.name}</span></div>
         <div class="seg event-seg">
-          <button type="button" class="seg-btn active" data-ev="morning">🌅 朝霞</button>
-          <button type="button" class="seg-btn" data-ev="evening">🌇 晚霞</button>
+          <button type="button" class="seg-btn active" data-ev="morning">朝霞</button>
+          <button type="button" class="seg-btn" data-ev="evening">晚霞</button>
         </div>
         <div class="map" id="map-${di}" data-cfg='${cfg}'></div>
-        <div class="glow-legend"><span>概率</span><i class="lg-bar"></i><span>质量</span><i class="lg-bar lg-bar-purple"></i><span id="grid-status-${di}">概率图计算中…</span></div>
+        <div class="glow-legend"><span>概率</span><i class="lg-bar"></i><span>质量</span><i class="lg-bar lg-bar-purple"></i><span id="grid-status-${di}">全国概率图计算中…</span></div>
         <div class="event-detail" id="detail-${di}"></div>
       `;
       card._details = {
-        morning: detailHtml(day, day.morning, '朝霞', `日出 ${day.sunrise}`, '🌅'),
-        evening: detailHtml(day, day.evening, '晚霞', `日落 ${day.sunset}`, '🌇'),
+        morning: detailHtml(day, day.morning, '朝霞', `日出 ${day.sunrise}`),
+        evening: detailHtml(day, day.evening, '晚霞', `日落 ${day.sunset}`),
       };
       card.querySelector('.event-detail').innerHTML = card._details.morning;
       cardsEl.appendChild(card);
@@ -579,27 +589,27 @@
   }
 
   // 文字详情（地图下方）
-  function detailHtml(day, ev, name, timeLabel, emoji) {
+  function detailHtml(day, ev, name, timeLabel) {
     if (!ev) {
-      return `<div class="event passed"><div class="event-top"><span class="event-name">${emoji} ${name}</span><span class="event-time">数据不足</span></div></div>`;
+      return `<div class="event passed"><div class="event-top"><span class="event-name">${name}</span><span class="event-time">数据不足</span></div></div>`;
     }
     const r = GlowScoring.rating(ev.avg);
     const chips = ev.chips.map(c => `<span class="chip ${c.tone}">${c.text}</span>`).join('');
     const modelsHtml = MODELS.map(m => {
       const v = ev.scores ? ev.scores[m.suffix] : null;
-      return `<span class="${m.cls}">${m.label} <b>${v == null ? '—' : v}</b></span>`;
+      return `<span>${m.label}<b>${v == null ? '—' : v}</b></span>`;
     }).join('');
     const passedCls = ev.passed ? ' passed' : '';
     const passedTag = ev.passed ? '<span class="passed-tag">已结束</span>' : '';
     return `
       <div class="event${passedCls}">
         <div class="event-top">
-          <span class="event-name">${emoji} ${name}</span>
+          <span class="event-name">${name}</span>
           <span class="event-time">${timeLabel} · 前后1小时最佳</span>
           <span class="spacer"></span>
           ${passedTag}
           <span class="models">${modelsHtml}</span>
-          <span class="badge b${r.level}">${r.emoji} ${r.label}</span>
+          <span class="badge b${r.level}">${r.label}</span>
           <span class="score">${ev.avg}</span>
         </div>
         <div class="bar"><i style="width:${Math.max(ev.avg, 2)}%"></i></div>
@@ -782,12 +792,12 @@
   async function loadForecast() {
     statusEl.textContent = `正在加载 ${current.name} 的预报…（EC/GFS/ICON/GEM 四模式交叉验证）`;
     resetMapsAndGrid();
+    loadGrid(); // 全国网格与中心数据并行加载
     try {
       const { fc, aq } = await fetchAll(current.lat, current.lon, (n, max) => {
         statusEl.textContent = `网络异常，自动重试中（第 ${n}/${max} 次）…`;
       });
       render(fc, aq);
-      loadGrid(current.lat, current.lon); // 异步计算周边概率图
       lastLoadDay = new Date().toDateString();
       const now = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
       statusEl.textContent = `已更新 ${now} · ${current.name} · 四模式交叉验证`;
