@@ -18,10 +18,16 @@
     <h1>🌅 <span class="grad">霞光预测</span></h1>
     <p class="sub">朝霞 · 晚霞 · 未来三天 · 四模式交叉验证</p>
     <div class="location-bar">
-      <select id="citySelect" aria-label="选择城市"></select>
+      <div class="field">
+        <label class="field-label" for="citySelect">📍 选择城市</label>
+        <select id="citySelect" aria-label="选择城市"></select>
+      </div>
     </div>
     <div class="city-search">
-      <input id="citySearch" type="search" placeholder="🔍 搜索城市（全国约350个地级市）" autocomplete="off">
+      <div class="field">
+        <label class="field-label" for="citySearch">🔍 搜索城市</label>
+        <input id="citySearch" type="search" placeholder="输入城市名，如：喀什、拉萨" autocomplete="off">
+      </div>
     </div>
     <div class="action-bar">
       <button id="locateBtn" class="icon-btn wide" title="自动定位（GPS/IP）">📍 定位</button>
@@ -37,7 +43,7 @@
     <ul>
       <li>分数 0~100，来自<b>云量（低/中/高层）、湿度、降水概率</b>的摄影经验模型。</li>
       <li><b>EC / GFS / ICON / GEM</b> 是四个全球数值模式的独立评分，并附<b>多模式一致性</b>标签——各模式都高才稳。</li>
-      <li>每张卡片点开 🗺️ 可看<b>霞光概率/质量分布图</b>：橙/紫越深越值得去，覆盖约 ±380km。</li>
+      <li>每张卡片<b>上方直接就是概率/质量地图</b>：橙/紫越深越值得去，覆盖约 ±380km，🌅/🌇 可切换。</li>
       <li>🌈 <b>彩虹概率</b>由阵雨+云隙+太阳高度角三要素估算；AOD 为气溶胶光学厚度，适中利于散射增色。</li>
       <li>预测仅供参考，出发前抬头看看实时天空最靠谱。</li>
       <li>页面每天零点自动更新未来三天，切后台过夜回来也会自动刷新。</li>
