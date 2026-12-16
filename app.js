@@ -242,41 +242,100 @@
     </div>`;
   }
 
-  function eventRow(day, ev, name, timeLabel, emoji, di, kind) {
-    if (!ev) {
-      return `<div class="event passed"><div class="event-top"><span class="event-name">${emoji} ${name}</span><span class="event-time">数据不足</span></div></div>`;
+  // 卡片地图：懒加载初始化（进入视口才建图），基础底图 + 事件装饰
+  function ensureCardMap(card, di, day) {
+    const mapEl = card.querySelector('.map');
+    const initMap = () => {
+      if (mapEl.dataset.init === '1') return;
+      mapEl.dataset.init = '1';
+      const cfg = JSON.parse(mapEl.dataset.cfg);
+      const gcj = GlowScoring.wgs84ToGcj02(cfg.lat, cfg.lon);
+      const map = L.map(mapEl, { zoomControl: true }).setView(gcj, 8);
+      const amap = L.tileLayer(AMAP_STREET, { subdomains: ['1', '2', '3', '4'], attribution: '© 高德地图', maxZoom: 18 });
+      const amapSat = L.tileLayer(AMAP_SAT, { subdomains: ['1', '2', '3', '4'], attribution: '© 高德地图', maxZoom: 18 });
+      const tencent = L.tileLayer(TENCENT_STREET, { subdomains: ['0', '1', '2', '3'], attribution: '© 腾讯地图', maxZoom: 18 });
+      amap.addTo(map);
+      map._glowBases = { 高德街道: amap, 高德卫星: amapSat, 腾讯街道: tencent };
+      const entry = {
+        map, cfg, day, ev: 'morning',
+        morning: null, evening: null,
+        overlayControl: null, fitted: false,
+        deco: L.layerGroup().addTo(map),
+      };
+      maps['d' + di] = entry;
+      applyEvent(entry);
+      setTimeout(() => map.invalidateSize(), 60);
+    };
+    if (typeof IntersectionObserver !== 'undefined') {
+      const io = new IntersectionObserver(es => {
+        if (es.some(e => e.isIntersecting)) { initMap(); io.disconnect(); }
+      }, { rootMargin: '200px' });
+      io.observe(card);
+    } else {
+      initMap();
     }
-    const r = GlowScoring.rating(ev.avg);
-    const chips = ev.chips.map(c => `<span class="chip ${c.tone}">${c.text}</span>`).join('');
-    const modelsHtml = MODELS.map(m => {
-      const v = ev.scores ? ev.scores[m.suffix] : null;
-      return `<span class="${m.cls}">${m.label} <b>${v == null ? '—' : v}</b></span>`;
-    }).join('');
-    const mid = `${di}-${kind === 'morning' ? 'm' : 'e'}`;
-    const instant = `${day.day}T${pad(ev.hour)}:00`;
-    const cfg = JSON.stringify({ lat: current.lat, lon: current.lon, score: ev.avg, instant, gridDay: di, gridEvent: kind, mapId: mid });
-    return `
-      <div class="event${ev.passed ? ' passed' : ''}">
-        <div class="event-top">
-          <span class="event-name">${emoji} ${name}</span>
-          <span class="event-time">${timeLabel} · 前后1小时最佳</span>
-          <span class="spacer"></span>
-          ${ev.passed ? '<span class="passed-tag">已结束</span>' : ''}
-          <span class="models">${modelsHtml}</span>
-          <span class="badge b${r.level}">${r.emoji} ${r.label}</span>
-          <span class="score">${ev.avg}</span>
-        </div>
-        <div class="bar"><i style="width:${Math.max(ev.avg, 2)}%"></i></div>
-        ${cloudProfile(ev)}
-        <div class="chips">${chips}</div>
-        <details class="map-wrap">
-          <summary>🗺️ 霞光范围地图 · 概率/质量分布</summary>
-          <div class="map" id="map-${mid}" data-cfg='${cfg}'></div>
-          <div class="map-legend">⭕ 定位点约50km观赏范围 · 虚线 = 太阳方向</div>
-          <div class="glow-legend"><span>概率</span><i class="lg-bar"></i><span>质量</span><i class="lg-bar lg-bar-purple"></i><span id="grid-status-${mid}">概率图计算中…</span></div>
-        </details>
-      </div>`;
   }
+
+  // 按当前事件渲染标记/范围圈/太阳方向/渐变字段
+  function applyEvent(entry) {
+    const { map, cfg, day, deco } = entry;
+    deco.clearLayers();
+    const gcj = GlowScoring.wgs84ToGcj02(cfg.lat, cfg.lon);
+    L.marker(gcj).addTo(deco);
+    const ev = day[entry.ev];
+    if (ev) {
+      L.circle(gcj, {
+        radius: 50000, color: scoreColor(ev.avg), weight: 2,
+        fillColor: scoreColor(ev.avg), fillOpacity: 0.12,
+      }).addTo(deco);
+      const instant = `${day.day}T${pad(ev.hour)}:00`;
+      const pos = SunCalc.getPosition(new Date(instant), cfg.lat, cfg.lon);
+      const bearing = (((pos.azimuth * 180) / Math.PI + 180) % 360 + 360) % 360;
+      const dest = destPoint(gcj[0], gcj[1], 45, bearing);
+      L.polyline([gcj, dest], { color: '#ffd24d', weight: 2, dashArray: '6 6' }).addTo(deco);
+    }
+    // 重建图层控件（底图 + 当前事件的概率/质量字段）
+    if (entry.prevFields) {
+      try { entry.prevFields.prob.remove(); entry.prevFields.qual.remove(); } catch (e) { /* 忽略 */ }
+      entry.prevFields = null;
+    }
+    if (entry.overlayControl) { entry.overlayControl.remove(); entry.overlayControl = null; }
+    const fields = entry[entry.ev];
+    if (fields) {
+      entry.prevFields = fields;
+      entry.overlayControl = L.control.layers(map._glowBases, {
+        概率分布图: fields.prob,
+        质量分布图: fields.qual,
+      }, { position: 'topright' }).addTo(map);
+      fields.prob.addTo(map);
+      if (!entry.fitted) {
+        entry.fitted = true;
+        try {
+          const bounds = L.latLngBounds(fields.prob._points.map(p => [p.lat, p.lon]));
+          map.fitBounds(bounds.pad(0.12), { padding: [18, 18], maxZoom: 11 });
+        } catch (e) { /* 忽略缩放异常 */ }
+      }
+    }
+  }
+
+  // 朝霞/晚霞分段切换（事件委托）
+  cardsEl.addEventListener('click', e => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    const seg = btn.closest('.event-seg');
+    const card = btn.closest('.card');
+    if (!seg || !card) return;
+    seg.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    const ev = btn.dataset.ev;
+    const di = card.dataset.di;
+    const entry = maps['d' + di];
+    if (entry && entry.ev !== ev) {
+      entry.ev = ev;
+      applyEvent(entry);
+    }
+    const det = document.getElementById('detail-' + di);
+    if (det && card._details) det.innerHTML = card._details[ev];
+  });
 
   // ---------- 网格概率图：一次批量请求获取大范围网格（省级尺度） ----------
   let gridData = null;
@@ -308,10 +367,7 @@
     const cached = gridCache[cacheKey];
     if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
       gridData = cached.data;
-      for (const id of Object.keys(maps)) {
-        const entry = maps[id];
-        if (entry && !entry.overlays) addOverlays(entry);
-      }
+      for (const id of Object.keys(maps)) addOverlays(maps[id]);
       return;
     }
     let results = null;
@@ -343,8 +399,7 @@
     });
     gridCache[cacheKey] = { data: gridData, ts: Date.now() };
     for (const id of Object.keys(maps)) {
-      const entry = maps[id];
-      if (entry && !entry.overlays) addOverlays(entry);
+      if (maps[id]) addOverlays(maps[id]);
     }
   }
 
@@ -465,40 +520,31 @@
     }
   }
 
+  // 为卡片生成朝霞/晚霞两对渐变字段（grid 数据就绪后调用，幂等）
   function addOverlays(entry) {
     if (!gridData || !gridData.length) return;
-    const { map, cfg } = entry;
-    const dayEvents = gridData.map(g => (g.events[cfg.gridDay] || {})[cfg.gridEvent]);
-    const pts = [];
-    const fieldPts = [];
-    dayEvents.forEach((ev, k) => {
-      if (!ev) return;
-      const gcj = GlowScoring.wgs84ToGcj02(gridData[k].lat, gridData[k].lon);
-      pts.push([gcj[0], gcj[1]]);
-      fieldPts.push({ lat: gcj[0], lon: gcj[1], v: ev.score });
-    });
-    if (!pts.length) return;
-    const probField = new GlowFieldLayer(fieldPts, probColor);
-    const qualField = new GlowFieldLayer(fieldPts, qualityColor);
-    entry.overlays = { prob: probField, qual: qualField };
-    if (!entry.overlayControl) {
-      entry.overlayControl = L.control.layers(map._glowBases, { 概率分布图: probField, 质量分布图: qualField }, { position: 'topright' }).addTo(map);
-      probField.addTo(map);
-    } else {
-      entry.overlayControl.addOverlay(probField, '概率分布图');
-      entry.overlayControl.addOverlay(qualField, '质量分布图');
-      probField.addTo(map);
+    for (const ev of ['morning', 'evening']) {
+      if (entry[ev]) continue;
+      const dayEvents = gridData.map(g => (g.events[entry.cfg.gridDay] || {})[ev]);
+      const fieldPts = [];
+      dayEvents.forEach((e, k) => {
+        if (!e) return;
+        const gcj = GlowScoring.wgs84ToGcj02(gridData[k].lat, gridData[k].lon);
+        fieldPts.push({ lat: gcj[0], lon: gcj[1], v: e.score });
+      });
+      if (fieldPts.length) {
+        entry[ev] = {
+          prob: new GlowFieldLayer(fieldPts, probColor),
+          qual: new GlowFieldLayer(fieldPts, qualityColor),
+        };
+      }
     }
-    const st = document.getElementById('grid-status-' + cfg.mapId);
+    applyEvent(entry);
+    const st = document.getElementById('grid-status-' + entry.cfg.mapId);
     const FULL = GRID_N * GRID_N;
     if (st) st.textContent = gridData.length >= FULL
       ? '概率图就绪（约 ±380km 范围）'
       : `概率图就绪（${gridData.length}/${FULL} 点，部分区域数据缺失）`;
-    // 自动缩放到覆盖全部网格区域
-    try {
-      const bounds = L.latLngBounds(pts.map(p => [p[0], p[1]]));
-      map.fitBounds(bounds.pad(0.12), { padding: [18, 18], maxZoom: 11 });
-    } catch (e) { /* 忽略缩放异常 */ }
   }
 
   function render(fc, aq) {
@@ -507,58 +553,60 @@
     days.forEach((day, di) => {
       const card = document.createElement('div');
       card.className = 'card';
-      const head = document.createElement('div');
-      head.className = 'card-head';
+      card.dataset.di = di;
       const rainbowHtml = day.rainbow
         ? `<span class="rainbow-chip">🌈 彩虹概率 ${day.rainbow.prob}%（${day.rainbow.time} 朝${day.rainbow.dir}看）</span>`
         : '';
-      head.innerHTML = `<span>${fmtDate(day.day)} ${weatherEmoji(day.code)} ${rainbowHtml}</span><span class="city-tag">${current.name}</span>`;
-      card.appendChild(head);
-      card.insertAdjacentHTML('beforeend', eventRow(day, day.morning, '朝霞', `日出 ${day.sunrise}`, '🌅', di, 'morning'));
-      card.insertAdjacentHTML('beforeend', eventRow(day, day.evening, '晚霞', `日落 ${day.sunset}`, '🌇', di, 'evening'));
+      const cfg = JSON.stringify({ lat: current.lat, lon: current.lon, gridDay: di, mapId: `${di}` });
+      card.innerHTML = `
+        <div class="card-head"><span>${fmtDate(day.day)} ${weatherEmoji(day.code)} ${rainbowHtml}</span><span class="city-tag">${current.name}</span></div>
+        <div class="seg event-seg">
+          <button type="button" class="seg-btn active" data-ev="morning">🌅 朝霞</button>
+          <button type="button" class="seg-btn" data-ev="evening">🌇 晚霞</button>
+        </div>
+        <div class="map" id="map-${di}" data-cfg='${cfg}'></div>
+        <div class="glow-legend"><span>概率</span><i class="lg-bar"></i><span>质量</span><i class="lg-bar lg-bar-purple"></i><span id="grid-status-${di}">概率图计算中…</span></div>
+        <div class="event-detail" id="detail-${di}"></div>
+      `;
+      card._details = {
+        morning: detailHtml(day, day.morning, '朝霞', `日出 ${day.sunrise}`, '🌅'),
+        evening: detailHtml(day, day.evening, '晚霞', `日落 ${day.sunset}`, '🌇'),
+      };
+      card.querySelector('.event-detail').innerHTML = card._details.morning;
       cardsEl.appendChild(card);
+      ensureCardMap(card, di, day);
     });
   }
 
-  function initEventMap(el, cfg) {
-    // WGS-84（天气数据）→ GCJ-02（国内瓦片）
-    const gcj = GlowScoring.wgs84ToGcj02(cfg.lat, cfg.lon);
-    const map = L.map(el, { zoomControl: true }).setView(gcj, 9);
-    const amap = L.tileLayer(AMAP_STREET, { subdomains: ['1', '2', '3', '4'], attribution: '© 高德地图', maxZoom: 18 });
-    const amapSat = L.tileLayer(AMAP_SAT, { subdomains: ['1', '2', '3', '4'], attribution: '© 高德地图', maxZoom: 18 });
-    const tencent = L.tileLayer(TENCENT_STREET, { subdomains: ['0', '1', '2', '3'], attribution: '© 腾讯地图', maxZoom: 18 });
-    amap.addTo(map);
-    map._glowBases = { 高德街道: amap, 高德卫星: amapSat, 腾讯街道: tencent };
-    L.marker(gcj).addTo(map);
-    const color = scoreColor(cfg.score);
-    L.circle(gcj, { radius: 50000, color, weight: 2, fillColor: color, fillOpacity: 0.15 }).addTo(map);
-    const pos = SunCalc.getPosition(new Date(cfg.instant), cfg.lat, cfg.lon);
-    const bearing = (((pos.azimuth * 180) / Math.PI + 180) % 360 + 360) % 360;
-    const dest = destPoint(gcj[0], gcj[1], 45, bearing);
-    L.polyline([gcj, dest], { color: '#ffd24d', weight: 2, dashArray: '6 6' }).addTo(map);
-    return map;
-  }
-
-  // toggle 事件在部分浏览器不冒泡，用捕获阶段委托保证可靠触发
-  cardsEl.addEventListener('toggle', e => {
-    const details = e.target;
-    if (!details || details.tagName !== 'DETAILS' || !details.classList.contains('map-wrap')) return;
-    if (!details.open) return;
-    const mapEl = details.querySelector('.map');
-    if (!mapEl) return;
-    if (mapEl.dataset.init === '1') {
-      const entry = maps[mapEl.id];
-      if (entry) setTimeout(() => entry.map.invalidateSize(), 60);
-      return;
+  // 文字详情（地图下方）
+  function detailHtml(day, ev, name, timeLabel, emoji) {
+    if (!ev) {
+      return `<div class="event passed"><div class="event-top"><span class="event-name">${emoji} ${name}</span><span class="event-time">数据不足</span></div></div>`;
     }
-    const cfg = JSON.parse(mapEl.dataset.cfg);
-    const m = initEventMap(mapEl, cfg);
-    const entry = { map: m, cfg, overlays: null, overlayControl: null };
-    maps[mapEl.id] = entry;
-    mapEl.dataset.init = '1';
-    addOverlays(entry); // 网格数据已就绪则直接叠加
-    setTimeout(() => m.invalidateSize(), 80);
-  }, true);
+    const r = GlowScoring.rating(ev.avg);
+    const chips = ev.chips.map(c => `<span class="chip ${c.tone}">${c.text}</span>`).join('');
+    const modelsHtml = MODELS.map(m => {
+      const v = ev.scores ? ev.scores[m.suffix] : null;
+      return `<span class="${m.cls}">${m.label} <b>${v == null ? '—' : v}</b></span>`;
+    }).join('');
+    const passedCls = ev.passed ? ' passed' : '';
+    const passedTag = ev.passed ? '<span class="passed-tag">已结束</span>' : '';
+    return `
+      <div class="event${passedCls}">
+        <div class="event-top">
+          <span class="event-name">${emoji} ${name}</span>
+          <span class="event-time">${timeLabel} · 前后1小时最佳</span>
+          <span class="spacer"></span>
+          ${passedTag}
+          <span class="models">${modelsHtml}</span>
+          <span class="badge b${r.level}">${r.emoji} ${r.label}</span>
+          <span class="score">${ev.avg}</span>
+        </div>
+        <div class="bar"><i style="width:${Math.max(ev.avg, 2)}%"></i></div>
+        ${cloudProfile(ev)}
+        <div class="chips">${chips}</div>
+      </div>`;
+  }
 
   function ensurePicker() {
     if (pickerMap) return pickerMap;
@@ -592,10 +640,23 @@
   }
 
   function setLocation(lat, lon, name) {
-    current = { lat, lon, name };
+    current = { lat, lon, name: locationLabel(lat, lon, name) };
     citySel.value = '';
     saveLocation();
     loadForecast();
+  }
+
+  // 选点/定位后的名称解析：反查最近城市，让用户知道选的是哪里
+  function locationLabel(lat, lon, baseName) {
+    if (baseName === '已选位置' || baseName === '当前位置') {
+      const nc = GlowScoring.nearestCity(lat, lon, CITIES);
+      if (nc) {
+        return nc.dist <= 60
+          ? `${baseName} · ${nc.name}附近`
+          : `${baseName} · 距${nc.name}约${Math.round(nc.dist)}km`;
+      }
+    }
+    return baseName;
   }
 
   function parseIpJson(j) {
