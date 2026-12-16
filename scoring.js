@@ -60,15 +60,14 @@
     return { score: Math.round(clamp(score, 0, 100)), raining, cloud, high, mid, low, humidity, precipProb, code };
   }
 
-  function hourIndexOf(times, prefix) {
-    for (let i = 0; i < times.length; i++) if (times[i] === prefix) return i;
-    return -1;
+  function hourIndexOf(timeIdx, prefix) {
+    return timeIdx.has(prefix) ? timeIdx.get(prefix) : -1;
   }
 
-  function windowIndices(times, day, h1, h2) {
+  function windowIndices(times, timeIdx, day, h1, h2) {
     const out = [];
     for (let h = Math.max(0, h1); h <= Math.min(23, h2); h++) {
-      const i = hourIndexOf(times, `${day}T${pad(h)}:00`);
+      const i = hourIndexOf(timeIdx, `${day}T${pad(h)}:00`);
       if (i >= 0) out.push(i);
     }
     return out;
@@ -103,14 +102,17 @@
   function computeDayEvents(data) {
     const out = [];
     const { daily, hourly } = data;
+    // 小时索引表：608 格点批量计算时避免线性扫描
+    const timeIdx = new Map();
+    for (let i = 0; i < hourly.time.length; i++) timeIdx.set(hourly.time[i], i);
     for (let d = 0; d < daily.time.length; d++) {
       const day = daily.time[d];
       const sr = daily.sunrise[d];
       const ss = daily.sunset[d];
       const srH = +sr.slice(11, 13);
       const ssH = +ss.slice(11, 13);
-      const mIdx = windowIndices(hourly.time, day, srH, srH + 1);
-      const eIdx = windowIndices(hourly.time, day, ssH - 1, ssH);
+      const mIdx = windowIndices(hourly.time, timeIdx, day, srH, srH + 1);
+      const eIdx = windowIndices(hourly.time, timeIdx, day, ssH - 1, ssH);
       out.push({
         day,
         sunrise: sr.slice(11, 16),
