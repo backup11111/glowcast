@@ -830,6 +830,45 @@
       .catch(() => { /* 无公网入口文件时保持隐藏 */ });
   }
 
+  // PWA：注册 Service Worker（仅 HTTPS/本地环境）+ 安装引导
+  function setupInstall() {
+    if ('serviceWorker' in navigator
+      && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* 忽略 */ });
+    }
+    const isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+      || window.navigator.standalone === true;
+    if (isStandalone) return;
+    let dismissed = false;
+    try { dismissed = !!localStorage.getItem('glowcast:install-hint'); } catch (e) { /* 忽略 */ }
+    const hint = document.getElementById('installHint');
+    if (!hint || dismissed) return;
+    hint.classList.remove('hidden');
+    document.getElementById('installHintClose').addEventListener('click', () => {
+      hint.classList.add('hidden');
+      try { localStorage.setItem('glowcast:install-hint', '1'); } catch (e) { /* 忽略 */ }
+    });
+    const installBtn = document.getElementById('installBtn');
+    let deferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', ev => {
+      ev.preventDefault();
+      deferredPrompt = ev;
+      installBtn.classList.remove('hidden');
+    });
+    installBtn.addEventListener('click', async () => {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+        hint.classList.add('hidden');
+        try { localStorage.setItem('glowcast:install-hint', '1'); } catch (e) { /* 忽略 */ }
+      } else {
+        installBtn.textContent = 'iOS：分享 → 添加到主屏幕';
+        installBtn.disabled = true;
+      }
+    });
+  }
+
   function init() {
     if (window.L && L.Icon && L.Icon.Default) L.Icon.Default.imagePath = 'vendor/leaflet/images/';
     buildCityOptions();
@@ -864,6 +903,7 @@
     loadForecast();
     loadPublicUrl();
     scheduleMidnightRefresh();
+    setupInstall();
   }
 
   init();
