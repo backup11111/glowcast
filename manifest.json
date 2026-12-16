@@ -1,13 +1,15 @@
 {
   "name": "霞光预测",
   "short_name": "霞光预测",
-  "description": "朝霞晚霞概率预测，未来三天",
+  "description": "朝霞晚霞概率预测，未来三天，全国范围",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#14102b",
-  "theme_color": "#14102b",
+  "background_color": "#F5F5F7",
+  "theme_color": "#F5F5F7",
   "lang": "zh-CN",
+  "categories": ["weather", "lifestyle"],
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
