@@ -288,6 +288,42 @@ select {
 }
 .pub-url a { color: var(--accent); font-weight: 500; }
 .pub-url.hidden { display: none; }
+
+/* 安装引导横幅 */
+.install-hint {
+  margin: 16px 16px 0;
+  padding: 12px 14px;
+  background: var(--card);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.install-hint.hidden { display: none; }
+.install-text { flex: 1; color: var(--text); font-weight: 500; }
+.hint-btn {
+  border: none;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  letter-spacing: 0;
+}
+.hint-btn:disabled { opacity: 0.6; }
+.hint-close {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 4px;
+  cursor: pointer;
+}
 footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 18px; letter-spacing: 0; }
 
 /* 选点弹层（iOS Sheet） */
