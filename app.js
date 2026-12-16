@@ -38,6 +38,8 @@
   const maps = {};
   let pickerMap = null;
   let pickerMarker = null;
+  let lastLoadDay = '';
+  let midnightTimer = null;
 
   const pad = n => String(n).padStart(2, '0');
   const sleepMs = ms => new Promise(r => setTimeout(r, ms));
@@ -688,6 +690,24 @@
     } catch (e) { /* 忽略 */ }
   }
 
+  // 跨天自动刷新：次日 00:02 重新拉取未来三天
+  function scheduleMidnightRefresh() {
+    if (midnightTimer) clearTimeout(midnightTimer);
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 2, 0);
+    midnightTimer = setTimeout(() => {
+      loadForecast();
+      scheduleMidnightRefresh();
+    }, Math.max(1000, next.getTime() - now.getTime()));
+  }
+
+  // 页面从后台回到前台时，若日期已变化则刷新（覆盖手机休眠导致定时器延迟的情况）
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && lastLoadDay && new Date().toDateString() !== lastLoadDay) {
+      loadForecast();
+    }
+  });
+
   function resetMapsAndGrid() {
     // 定位变化时清空旧地图实例与旧网格数据，确保概率/质量图跟随新位置
     gridData = null;
@@ -707,6 +727,7 @@
       });
       render(fc, aq);
       loadGrid(current.lat, current.lon); // 异步计算周边概率图
+      lastLoadDay = new Date().toDateString();
       const now = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
       statusEl.textContent = `已更新 ${now} · ${current.name} · 四模式交叉验证`;
     } catch (e) {
@@ -771,6 +792,7 @@
     }
     loadForecast();
     loadPublicUrl();
+    scheduleMidnightRefresh();
   }
 
   init();
